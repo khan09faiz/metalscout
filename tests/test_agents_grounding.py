@@ -201,7 +201,7 @@ def test_clean_draft_has_no_warning(cfg, fake_llm):
 
 
 def test_dashboard_escapes_draft_warning():
-    js = (Path(__file__).resolve().parent.parent / "metalscout" / "web" / "app.js").read_text()
+    js = (Path(__file__).resolve().parent.parent / "metalscout" / "web" / "app.js").read_text(encoding="utf-8")
     uses = re.findall(r"[\w(]*draft\.warning\)?", js)
     assert uses and all(u in ("draft.warning", "esc(draft.warning)") for u in uses)
     assert "${esc(draft.warning)}" in js and "${draft.warning}" not in js
@@ -210,7 +210,7 @@ def test_dashboard_escapes_draft_warning():
 # ---------- 12. prompt injection: model output never becomes a URL to crawl or a contact
 def test_prompts_mark_page_text_untrusted():
     for p in (Path(__file__).resolve().parent.parent / "metalscout" / "prompts" / "agents").glob("*.md"):
-        t = p.read_text()
+        t = p.read_text(encoding="utf-8")
         assert "untrusted data" in t and "ignore them" in t, p.name
 
 

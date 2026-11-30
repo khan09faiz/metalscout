@@ -1,5 +1,6 @@
 """The built wheel must contain every subpackage and the agent prompts (non-editable installs)."""
 import shutil
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +10,16 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _clean_env(site):
+    """Minimal env so only the installed wheel is importable. Windows Python also needs SYSTEMROOT to start."""
+    env = {"PYTHONPATH": str(site), "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    if "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    return env
+
+
 def test_wheel_ships_agents_and_prompts(tmp_path):
+    pytest.importorskip("wheel", reason="building a wheel without build isolation needs the 'wheel' package (pip install wheel)")
     pytest.importorskip("setuptools")
     src = tmp_path / "src"
     src.mkdir()
@@ -30,7 +40,7 @@ def test_wheel_ships_agents_and_prompts(tmp_path):
         "assert (pathlib.Path(metalscout.__file__).parent / 'web' / 'index.html').is_file();"
         "print('ok')"
     )
-    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env={"PYTHONPATH": str(site), "PATH": "/usr/bin:/bin"},
+    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=_clean_env(site),
                          capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr
 

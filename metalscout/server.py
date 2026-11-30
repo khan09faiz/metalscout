@@ -31,6 +31,16 @@ from .net import homepage, reg_domain
 
 log = logging.getLogger("metalscout.server")
 WEB = Path(__file__).parent / "web"
+# Defence in depth for a page that shows text scraped from untrusted sites: no inline/third-party scripts,
+# no framing (clickjacking), no referrer leaks, no device APIs.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
 LOGIN_MAX_FAILS, LOGIN_WINDOW_S = 10, 600  # per client IP
 PROVIDER_KEYS = {"groq": "GROQ_API_KEY", "cerebras": "CEREBRAS_API_KEY", "gemini": "GEMINI_API_KEY",
                  "openrouter": "OPENROUTER_API_KEY", "ollama": "OLLAMA_BASE_URL"}
@@ -160,6 +170,10 @@ def make_handler(cfg: dict):
             self.send_header("Content-Length", str(len(b)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            if os.getenv("VERCEL"):
+                self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
             for k, v in (headers or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -254,6 +268,16 @@ def make_handler(cfg: dict):
                 if route == "/api/status":
                     return self._send(200, status(cfg, db))
                 if route == "/api/leads":
+                    if "limit" in qs or "offset" in qs:  # paged + filtered in the DB (dashboard)
+                        one = lambda k: (qs.get(k) or [""])[0]  # noqa: E731
+                        try:
+                            res = L.page(db, cfg, limit=int(one("limit") or 100), offset=int(one("offset") or 0),
+                                         tier=one("tier")[:1], metal=one("metal")[:40], q=one("q")[:100],
+                                         only_new=one("new") == "1", with_contact=one("contact") == "1",
+                                         include_traders=one("all") == "1")
+                        except ValueError:
+                            return self._send(400, {"error": "limit and offset must be integers"})
+                        return self._send(200, res)
                     return self._send(200, L.build(db, cfg, include_traders=qs.get("all") == ["1"]))
                 if route == "/api/signals":
                     return self._send(200, L.signals(db))
@@ -287,7 +311,9 @@ def make_handler(cfg: dict):
                     code, body = start_run(cfg, db, str(b.get("stages") or ""))
                     return self._send(code, body)
                 if route.startswith("/api/lead/"):
-                    db.update_company(int(route.rsplit("/", 1)[1]), **{k: b[k] for k in ("stage", "notes") if k in b})
+                    fields = {k: b[k] for k in ("stage", "notes") if k in b}
+                    db.update_company(int(route.rsplit("/", 1)[1]), **fields)
+                    L.patch_cache(db, int(route.rsplit("/", 1)[1]), fields)
                     return self._send(200, {"ok": True})
                 if route == "/api/add":
                     added = 0

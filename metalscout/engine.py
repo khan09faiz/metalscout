@@ -58,7 +58,7 @@ class Lock:
     def __enter__(self):
         if self.p.exists():
             try:
-                info = json.loads(self.p.read_text())
+                info = json.loads(self.p.read_text(encoding="utf-8"))
             except ValueError:
                 info = {"t": 0}
             if time.time() - info.get("t", 0) < 6 * 3600:
@@ -76,7 +76,7 @@ def is_running(cfg: dict, db: DB | None = None) -> bool:
     p = path(cfg, "data", "engine.lock")
     if p.exists():
         try:
-            if time.time() - json.loads(p.read_text()).get("t", 0) < 6 * 3600:
+            if time.time() - json.loads(p.read_text(encoding="utf-8")).get("t", 0) < 6 * 3600:
                 return True
         except ValueError:
             pass
@@ -91,13 +91,18 @@ async def stage_profile(db: DB, cfg: dict, run_id: str, stats: dict, warnings: l
     from .agents.ground import build_digest
     pc = cfg["pipeline"]
     todo = db.companies_needing_profile(limit or pc["profile_per_run"], pc["reprofile_after_days"])
-    stats.update(profiled=0, profile_failed=0, profile_queue=len(todo))
+    stats.update(profiled=0, profile_failed=0, profile_deferred=0, profile_queue=len(todo))
     if not todo:
         return
+    # wall-clock budget: sites not started in time stay 'new' and are picked up by the next run
+    deadline = time.time() + float(cfg["crawl"].get("stage_max_minutes", 60)) * 60
     sem = asyncio.Semaphore(cfg["crawl"]["concurrency"])
     async with Surfer(cfg) as s:
         async def one(c):
             async with sem:
+                if time.time() > deadline:
+                    stats["profile_deferred"] += 1
+                    return
                 try:
                     pages = await s.crawl(c["website"])
                     name, status, obs = profile.observe(c["website"], pages)
@@ -194,6 +199,12 @@ def run(cfg: dict, trigger: str = "manual", stages=("discover", "profile", "sign
                 errors.append(f"{st}: {e}")
                 log.exception("stage %s failed", st)
             db.update_run_stats(rid, stats)
+        try:  # rebuild the dashboard's lead cache from what's in the DB now
+            from . import leads as lead_view
+            stats["leads_cached"] = lead_view.refresh_cache(db, cfg)
+        except Exception as e:
+            warnings.append(f"lead cache: {e}")
+            log.exception("lead cache refresh failed")
         status = "ok" if not failed else ("failed" if failed == len(stages) else "partial")
         db.finish_run(rid, status, stats, errors)
         log.info("run %s %s: %s", rid, status, {k: v for k, v in stats.items() if k != "warnings"})

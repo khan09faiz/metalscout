@@ -1,2 +1,2 @@
 """MetalScout: find manufacturers and end users that buy raw metal. Deterministic, no LLM, runs daily."""
-__version__ = "1.2.0"
+__version__ = "1.3.0"

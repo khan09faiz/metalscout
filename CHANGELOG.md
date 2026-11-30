@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.0 (2026-11-30)
+### Scale
+- **Lead cache:** the engine stores each run's scored leads in `lead_cache`, tagged with a fingerprint of every setting that affects scoring. `/api/leads` filters, ranks and pages in the database (100 per page, max 500); `/api/status` is one aggregate query. If the config changes, the stale cache is ignored and live scoring is used until the next run.
+- Dashboard fetches leads page by page with server-side filters and a **Load more** button; it no longer downloads every lead.
+- New indexes: `companies(status, first_seen)`, `buyer_signals(opened, restricted)`, `lead_cache(rank)`. Schema 4 → 5 (automatic).
+### Failure handling
+- **Model quota circuit breaker:** a 429 that reports a daily quota, or `agents.trip_after_429s` (3) consecutive 429s, takes a provider out for the rest of the run; when every provider is out, the agents stage stops immediately. Daily runs dropped from ~110 min of mostly waiting to a bounded length, keeping within GitHub's 2,000 free minutes a month.
+- Wall-clock budgets: `agents.max_minutes` (20) and `crawl.stage_max_minutes` (60). Work not started in time stays queued for the next run.
+- Dashboard shows a red banner for network errors, failed requests and expired sessions instead of failing silently; lead saves report "not saved" on failure.
+### Security
+- Security headers on every response: Content-Security-Policy (`script-src 'self'`, `frame-ancestors 'none'`), X-Frame-Options, Referrer-Policy, Permissions-Policy, Cross-Origin-Opener-Policy, and HSTS on Vercel.
+- `/api/leads` validates paging parameters (400) and caps filter lengths.
+### Fixes
+- Postgres: aggregate rows are read by index (iterating a Postgres row yields column names).
+- Tests read files as UTF-8 and the packaging test runs on Windows.
+### Docs
+- New `docs/ENGINEERING.md`: capacity limits, failure-mode table, threat model, operating budgets, change checklist.
+
 ## 1.2.0 (2026-11-28)
 ### Security
 - Engine workflow: `stages` and the trigger reach bash through `env:` only and are validated against `^[a-z,-]+$`; the dashboard and the `run --stages` CLI reject unknown stage names (400 / exit 2)

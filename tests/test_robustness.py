@@ -56,7 +56,7 @@ def test_mark_failed_cli(cfg, capsys):
 
 
 def test_engine_workflow_marks_failed_on_failure_or_cancel():
-    steps = yaml.safe_load((ROOT / ".github/workflows/engine.yml").read_text())["jobs"]["run"]["steps"]
+    steps = yaml.safe_load((ROOT / ".github/workflows/engine.yml").read_text(encoding="utf-8"))["jobs"]["run"]["steps"]
     names = [s.get("name") for s in steps]
     step = steps[names.index("Mark the run failed")]
     assert names.index("Mark the run failed") > names.index("Run")
@@ -136,7 +136,7 @@ def test_warnings_are_capped():
 
 # ---------- dashboard rendering (runs warnings + draft warning), executed in Node with hostile input
 def _js_functions(*names):
-    js = (ROOT / "metalscout" / "web" / "app.js").read_text()
+    js = (ROOT / "metalscout" / "web" / "app.js").read_text(encoding="utf-8")
     out = []
     for n in ("esc", "safeUrl", "src"):
         out.append(re.search(rf"^const {n} = .*?;$", js, re.M).group(0))

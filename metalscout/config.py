@@ -23,7 +23,7 @@ DEFAULTS: dict = {
     },
     "domains": {"signal": [], "restricted": [], "skip": []},
     "crawl": {"max_pages": 12, "max_depth": 2, "concurrency": 3, "delay_min": 1.0, "delay_max": 2.5,
-              "site_timeout_s": 150, "allow_private_hosts": False,
+              "site_timeout_s": 150, "stage_max_minutes": 60, "allow_private_hosts": False,
               "user_agent": "",           # "" = MetalScoutBot/<version> (+repo URL); robots.txt matching + httpx
               "browser_user_agent": ""},  # "" = Chrome's UA + the bot UA; see docs/COMPLIANCE.md
     "pipeline": {"profile_per_run": 60, "signals_per_run": 40, "reprofile_after_days": 30, "keep_profile_runs": 3},
@@ -35,7 +35,7 @@ DEFAULTS: dict = {
     "compliance": {"do_not_contact": []},
     "agents": {"enabled": True, "order": ["groq", "cerebras", "gemini", "openrouter", "ollama"],
                "companies_per_run": 40, "signals_per_run": 30, "max_calls_per_run": 150, "timeout_s": 60,
-               "min_confidence": 0.7, "max_attempts": 3, "write_for_tiers": ["A", "B"], "analyst_max_chars": 12000, "providers": {}},
+               "min_confidence": 0.7, "max_attempts": 3, "write_for_tiers": ["A", "B"], "analyst_max_chars": 12000, "max_minutes": 20, "trip_after_429s": 3, "providers": {}},
 }
 
 

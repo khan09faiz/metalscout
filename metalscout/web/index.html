@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<div id="errorBar" class="error-bar" role="alert" hidden></div>
 <header>
   <div class="brand"><span class="logo">◆</span> MetalScout <small id="biz"></small></div>
   <div class="actions">
@@ -50,6 +51,7 @@
       <thead><tr><th>Tier</th><th>Score</th><th>Company</th><th>Metals</th><th>Quantity</th><th>Email</th><th>Phone</th><th>Why</th><th>Stage</th></tr></thead>
       <tbody id="leadRows"></tbody>
     </table>
+    <p class="more"><button id="moreBtn" hidden>Load more</button></p>
     <p id="empty" class="empty" hidden>No leads yet. Click <b>Find leads now</b>; the first run takes 10–30 minutes.</p>
   </section>
 

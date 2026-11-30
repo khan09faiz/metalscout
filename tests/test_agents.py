@@ -202,3 +202,68 @@ def test_transient_503_waits_and_recovers(cfg, llm, monkeypatch):
     res = r.complete("small", "**Sorter**", "x")
     assert res.data["org_type"] == "manufacturer"
     assert any(25 <= s <= 61 for s in slept)  # waited out the cooldown
+
+
+def _quota_server(body: str, seen: list):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _json(self, code, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            self._json(200, {"data": [{"id": "qwen2.5:7b"}]})
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(1)
+            self._json(429, {"error": {"message": body}})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+@pytest.mark.parametrize("body,max_calls", [
+    ("Quota exceeded for metric: generate_content_free_tier_requests, limit: requests_per_model_per_day", 1),
+    ("Rate limit reached for requests per minute", 3),
+])
+def test_quota_circuit_breaker_stops_without_waiting(cfg, monkeypatch, body, max_calls):
+    """Nov 2026: Gemini's daily quota made each run wait ~85 min on 429s and burn CI minutes. Now the circuit opens."""
+    import metalscout.agents.llm as L
+    seen: list = []
+    srv = _quota_server(body, seen)
+    for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OLLAMA_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
+    clock = {"t": L.time.time()}
+    monkeypatch.setattr(L.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(L.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
+    try:
+        r = Router(cfg)
+        with pytest.raises(L.BudgetExceeded):
+            for _ in range(10):
+                try:
+                    r.complete("small", "**Sorter**", "x")
+                except L.ProvidersExhausted:
+                    raise
+                except RuntimeError:
+                    continue
+        assert len(seen) == max_calls  # no more calls once the circuit is open
+        assert r.providers[0].exhausted
+    finally:
+        srv.shutdown()
+
+
+def test_agents_stage_respects_time_budget(cfg, llm, monkeypatch):
+    import metalscout.agents.llm as L
+    cfg["agents"]["max_minutes"] = 0
+    r = Router(cfg)
+    with pytest.raises(L.BudgetExceeded, match="time budget"):
+        r.complete("small", "**Sorter**", "x")

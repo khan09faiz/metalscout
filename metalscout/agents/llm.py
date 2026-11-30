@@ -62,6 +62,8 @@ class Provider:
     last_call: float = 0.0
     cooldown_until: float = 0.0
     bad: set = field(default_factory=set)
+    rate_limited_in_a_row: int = 0
+    exhausted: bool = False  # circuit open: daily quota gone (or 429 after 429); skip for the rest of the run
 
     def pick(self, tier: str) -> str | None:
         for pat in self.patterns.get(tier, []):
@@ -77,6 +79,14 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+class ProvidersExhausted(BudgetExceeded):
+    """Every configured provider hit its quota. Stop the agents stage now; the rest waits for the next run."""
+
+
+# A 429 whose body says the *daily* quota is gone: waiting minutes won't help, open the circuit at once.
+DAILY_QUOTA = re.compile(r"per.?day|daily|requests_per_model_per_day|RPD|tokens per day|TPD", re.I)
+
+
 class Router:
     def __init__(self, cfg: dict):
         ac = cfg.get("agents", {})
@@ -84,6 +94,9 @@ class Router:
         self.max_calls: int = ac.get("max_calls_per_run", 150)
         self.timeout: float = ac.get("timeout_s", 60)
         self.max_wait_s: float = ac.get("max_wait_s", 90)  # per call, when every provider is cooling down
+        self.trip_after: int = int(ac.get("trip_after_429s", 3))  # consecutive 429s that open a provider's circuit
+        # hard wall-clock budget for the whole agents stage (protects free CI minutes)
+        self.deadline: float = time.time() + float(ac.get("max_minutes", 20)) * 60
         self.calls = 0
         self.providers: list[Provider] = []
         overrides = ac.get("providers", {}) or {}
@@ -135,18 +148,25 @@ class Router:
             time.sleep(wait)
         p.last_call = time.time()
 
+    def _check_open(self) -> None:
+        if time.time() > self.deadline:
+            raise BudgetExceeded("agent time budget (agents.max_minutes) used up")
+        if self.providers and all(p.exhausted for p in self.providers):
+            raise ProvidersExhausted("every model provider hit its quota; remaining work waits for the next run")
+
     def complete(self, tier: str, system: str, user: str, want_json: bool = True, max_tokens: int = 1200) -> Result:
         """Try providers in order; within a provider try the tier's model, then the other tier's.
         A model that answers 400/404/422 is marked bad for the rest of the run (retired or not on this
         key's free tier). 402/403/429/5xx put the whole provider on cooldown."""
         if self.calls >= self.max_calls:
             raise BudgetExceeded(f"agent call budget ({self.max_calls}) used up")
+        self._check_open()
         errors: list[str] = []
         other = "large" if tier == "small" else "small"
         waited = 0.0
         for _round in range(4):
             for p in self.providers:
-                if time.time() < p.cooldown_until:
+                if p.exhausted or time.time() < p.cooldown_until:
                     continue
                 tried: set[str] = set()
                 while True:
@@ -160,9 +180,11 @@ class Router:
                     if provider_down:
                         break
             # everyone is cooling down (rate limit / temporary outage): wait for the soonest one, briefly
-            soonest = min((p.cooldown_until for p in self.providers if p.pick(tier) or p.pick(other)), default=0)
+            self._check_open()
+            soonest = min((p.cooldown_until for p in self.providers if not p.exhausted and (p.pick(tier) or p.pick(other))),
+                          default=0)
             gap = soonest - time.time()
-            if gap <= 0 or waited + gap > self.max_wait_s:
+            if gap <= 0 or waited + gap > self.max_wait_s or time.time() + gap > self.deadline:
                 break
             log.info("agents: all providers cooling down, waiting %.0fs", gap)
             time.sleep(gap)
@@ -189,6 +211,12 @@ class Router:
             if r.status_code == 400 and want_json and "response_format" in body:
                 body.pop("response_format")  # some free models reject JSON mode; rely on the prompt
                 continue
+            if r.status_code == 429:
+                p.rate_limited_in_a_row += 1
+                if DAILY_QUOTA.search(r.text[:2000]) or p.rate_limited_in_a_row >= self.trip_after:
+                    p.exhausted = True
+                    log.warning("agents: %s quota exhausted (%s), off for the rest of this run", p.name,
+                                "daily limit" if DAILY_QUOTA.search(r.text[:2000]) else f"{p.rate_limited_in_a_row} x 429")
             if r.status_code in (402, 403, 429) or r.status_code >= 500:
                 # 5xx = temporary overload: short pause; 429 = rate limit; 402/403 = quota/auth: give up for the run
                 pause = 30 if r.status_code >= 500 else 60 if r.status_code == 429 else 3600
@@ -211,6 +239,7 @@ class Router:
                 errors.append(f"{p.name}/{model}:bad-json")
                 continue
             tokens = (j.get("usage") or {}).get("total_tokens", 0) or 0
+            p.rate_limited_in_a_row = 0
             return Result(text, data, p.name, model, int(tokens), int((time.time() - t0) * 1000)), False
         return None, False
 

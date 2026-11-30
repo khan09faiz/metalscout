@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies(
   id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, website TEXT, name TEXT,
@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS agent_runs(
   id INTEGER PRIMARY KEY, run_id TEXT, company_id INTEGER, agent TEXT, provider TEXT, model TEXT,
   ok INTEGER, latency_ms INTEGER, tokens INTEGER, rejected INTEGER DEFAULT 0, error TEXT, at REAL);
 CREATE INDEX IF NOT EXISTS ix_agent_runs ON agent_runs(run_id);
+CREATE INDEX IF NOT EXISTS ix_companies_status ON companies(status, first_seen);
+CREATE INDEX IF NOT EXISTS ix_signals_open ON buyer_signals(opened, restricted);
+CREATE TABLE IF NOT EXISTS lead_cache(
+  company_id BIGINT PRIMARY KEY, rank INTEGER, score INTEGER, tier TEXT, org_type TEXT, metals TEXT,
+  has_contact INTEGER, has_ai INTEGER, first_seen REAL, search TEXT, payload TEXT);
+CREATE INDEX IF NOT EXISTS ix_lead_cache_rank ON lead_cache(rank);
 """
 # columns added after v1 (ALTER TABLE ... ADD COLUMN, applied if missing)
 MIGRATIONS = [("companies", "digest", "TEXT DEFAULT ''"), ("companies", "agents_run", "TEXT DEFAULT ''"),
@@ -209,6 +215,23 @@ class DB:
         return [dict(r) for r in self.c.execute(
             "SELECT signal,value,num,source_url,evidence,observed_at FROM observations WHERE company_id=? AND run_id=? ORDER BY id",
             (company_id, run_id))]
+
+    def replace_lead_cache(self, rows: list[tuple], fingerprint: str) -> None:
+        """Swap the whole lead cache in one transaction, so the dashboard never sees it half-written."""
+        ins = ("INSERT INTO lead_cache(company_id,rank,score,tier,org_type,metals,has_contact,has_ai,first_seen,search,payload) "
+               "VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        if self.is_pg:
+            with self.c.pg.transaction():
+                self.c.execute("DELETE FROM lead_cache")
+                if rows:
+                    self.c.executemany(ins, rows)
+                self.c.execute("INSERT OR REPLACE INTO kv(key,value) VALUES(?,?)", ("lead_cache_fp", fingerprint))
+        else:
+            self.c.execute("DELETE FROM lead_cache")
+            if rows:
+                self.c.executemany(ins, rows)
+            self.c.execute("INSERT OR REPLACE INTO kv(key,value) VALUES(?,?)", ("lead_cache_fp", fingerprint))
+            self.c.commit()
 
     def update_company(self, cid: int, **fields) -> None:
         allowed = {k: v for k, v in fields.items() if k in ("stage", "notes")}
