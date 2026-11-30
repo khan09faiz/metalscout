@@ -40,6 +40,7 @@ crawl:
   delay_min: 1.0           # seconds between pages on one site
   delay_max: 2.5
   site_timeout_s: 150
+  stage_max_minutes: 60    # crawl stage budget; unstarted sites wait for the next run
   user_agent: ""           # "" = MetalScoutBot/<version> (+https://github.com/khan09faiz/metalscout); used for robots.txt
   browser_user_agent: ""   # "" = Chrome's UA with the bot UA appended; see docs/COMPLIANCE.md before changing
 

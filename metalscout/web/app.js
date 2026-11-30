@@ -6,10 +6,27 @@ const src = (u) => (u ? ` <a class="src" href="${esc(safeUrl(u))}" target="_blan
 const STAGES = ["lead", "contacted", "replied", "quoted", "won", "lost", "not_fit"];
 let LEADS = [], wasRunning = false;
 
+// Every request goes through here: network failures and HTTP errors show a banner instead of failing silently.
 async function api(path, opts) {
-  const r = await fetch(path, opts);
-  return r.json();
+  let r;
+  try {
+    r = await fetch(path, opts);
+  } catch (e) {
+    showError("Can't reach the server. Check your connection; retrying automatically.");
+    return null;
+  }
+  let body = null;
+  try { body = await r.json(); } catch (e) { /* non-JSON error page */ }
+  if (!r.ok) {
+    const msg = (body && body.error) || `${r.status} ${r.statusText}`;
+    showError(r.status === 401 ? "Session expired: reload the page and log in again." : `Request failed: ${msg}`);
+    return null;
+  }
+  hideError();
+  return body;
 }
+function showError(msg) { const b = $("#errorBar"); b.textContent = msg; b.hidden = false; }
+function hideError() { $("#errorBar").hidden = true; }
 
 // ---------- tabs
 document.querySelectorAll(".tabs button").forEach((b) =>
@@ -25,6 +42,7 @@ document.querySelectorAll(".tabs button").forEach((b) =>
 // ---------- status
 async function loadStatus() {
   const s = await api("/api/status");
+  if (!s) return;
   $("#biz").textContent = s.business;
   const c = s.counts;
   $("#kLeads").textContent = c.leads; $("#kA").textContent = c.A; $("#kB").textContent = c.B;
@@ -43,26 +61,39 @@ async function loadStatus() {
   wasRunning = s.running;
 }
 
-// ---------- leads
-async function loadLeads() {
-  LEADS = await api("/api/leads?all=1");
-  const metals = [...new Set(LEADS.flatMap((l) => l.metals))].sort();
+// ---------- leads (filtered, ranked and paged by the server; scales to tens of thousands of leads)
+const PAGE = 100;
+let TOTAL = 0, leadsSeq = 0;
+
+function leadQuery(offset) {
+  const p = new URLSearchParams({ limit: PAGE, offset });
+  const add = (k, v) => v && p.set(k, v);
+  add("q", $("#q").value.trim()); add("tier", $("#tier").value); add("metal", $("#metal").value);
+  if ($("#onlyNew").checked) p.set("new", "1");
+  if ($("#withContact").checked) p.set("contact", "1");
+  if ($("#showTraders").checked) p.set("all", "1");
+  return "/api/leads?" + p.toString();
+}
+
+async function loadLeads(more = false) {
+  const seq = ++leadsSeq;  // drop responses that arrive after a newer request (fast typing)
+  const r = await api(leadQuery(more ? LEADS.length : 0));
+  if (seq !== leadsSeq || !r || !r.items) return;
+  LEADS = more ? LEADS.concat(r.items) : r.items;
+  TOTAL = r.total;
   const sel = $("#metal"), cur = sel.value;
-  sel.innerHTML = '<option value="">All metals</option>' + metals.map((m) => `<option ${m === cur ? "selected" : ""}>${esc(m)}</option>`).join("");
+  sel.innerHTML = '<option value="">All metals</option>' + r.metals.map((m) => `<option ${m === cur ? "selected" : ""}>${esc(m)}</option>`).join("");
   renderLeads();
 }
 
+let filterTimer;
+function onFilter() { clearTimeout(filterTimer); filterTimer = setTimeout(() => loadLeads(false), 250); }
+
 function renderLeads() {
-  const q = $("#q").value.toLowerCase(), tier = $("#tier").value, metal = $("#metal").value;
-  const rows = LEADS.filter((l) =>
-    ($("#showTraders").checked || l.org_type !== "trader") &&
-    (!tier || l.tier === tier) && (!metal || l.metals.includes(metal)) &&
-    (!$("#onlyNew").checked || l.is_new) &&
-    (!$("#withContact").checked || l.emails.length || l.phones.length) &&
-    (!q || JSON.stringify([l.name, l.domain, l.metals, l.reasons, l.found_via]).toLowerCase().includes(q))
-  );
-  $("#count").textContent = `${rows.length} shown`;
-  $("#empty").hidden = LEADS.length > 0;
+  const rows = LEADS;
+  $("#count").textContent = `${rows.length} of ${TOTAL} shown`;
+  $("#empty").hidden = TOTAL > 0;
+  $("#moreBtn").hidden = rows.length >= TOTAL;
   $("#leadRows").innerHTML = rows.map((l) => `<tr data-id="${l.id}">
     <td><span class="t ${l.tier}">${l.tier}</span></td><td>${l.score}</td>
     <td><b>${esc(l.name)}</b>${l.is_new ? '<span class="new-badge">new</span>' : ""}${l.ai && l.ai.has_any ? '<span class="ai-badge">AI</span>' : ""}<br><span class="muted">${esc(l.domain)}</span>${l.org_type === "trader" ? '<br><span class="trader">trader</span>' : ""}</td>
@@ -73,7 +104,8 @@ function renderLeads() {
     <td class="muted">${esc(l.reasons.join("; "))}</td>
     <td>${esc(l.stage)}</td></tr>`).join("");
 }
-["#q", "#tier", "#metal", "#onlyNew", "#withContact", "#showTraders"].forEach((s) => $(s).addEventListener("input", renderLeads));
+["#q", "#tier", "#metal", "#onlyNew", "#withContact", "#showTraders"].forEach((s) => $(s).addEventListener("input", onFilter));
+$("#moreBtn").addEventListener("click", () => loadLeads(true));
 
 $("#leadRows").addEventListener("click", (e) => {
   if (e.target.closest("a")) return;
@@ -105,7 +137,8 @@ function openLead(l) {
     <button class="primary" id="dSave">Save</button> <span id="dMsg" class="muted"></span>`;
   $("#drawer").hidden = false;
   $("#dSave").onclick = async () => {
-    await api(`/api/lead/${l.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stage: $("#dStage").value, notes: $("#dNotes").value }) });
+    const ok = await api(`/api/lead/${l.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stage: $("#dStage").value, notes: $("#dNotes").value }) });
+    if (!ok) { $("#dMsg").textContent = "not saved"; return; }
     l.stage = $("#dStage").value; l.notes = $("#dNotes").value; $("#dMsg").textContent = "saved"; renderLeads();
   };
 }
@@ -131,6 +164,7 @@ document.addEventListener("keydown", (e) => e.key === "Escape" && ($("#drawer").
 // ---------- signals / runs
 async function loadSignals() {
   const s = await api("/api/signals");
+  if (!s) return;
   $("#sigRows").innerHTML = s.map((r) => `<tr><td>${r.intent}</td><td>${esc(r.kind)}${r.restricted ? '<br><span class="muted">not opened</span>' : ""}</td>
     <td><a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener">${esc(r.title || r.url)}</a><br><span class="muted">${esc((r.snippet || "").slice(0, 180))}</span></td>
     <td>${esc(r.metals.join(", "))}${agentItems(r.agent)}</td><td>${esc(r.quantity.join("; "))}</td>
@@ -147,6 +181,7 @@ function agentItems(a) {
 
 async function loadAgents() {
   const d = await api("/api/agents");
+  if (!d) return;
   $("#agentCards").innerHTML = d.agents.map((a) => `<div class="card"><h4>${esc(a.name)} <span class="tier">${esc(a.tier)}</span></h4>
     <div class="muted">${esc(a.job)}</div>
     <div class="nums"><div><b>${a.calls}</b>calls</div><div><b>${a.ok}</b>ok</div><div><b>${a.rejected}</b>rejected</div></div>
@@ -168,6 +203,7 @@ function warnCell(s) {
 
 async function loadRuns() {
   const runs = await api("/api/runs");
+  if (!runs) return;
   $("#runRows").innerHTML = runs.map((r) => {
     const s = r.stats || {};
     return `<tr><td>${esc(r.id)}</td><td>${esc(r.trigger)}</td><td>${esc(r.status)}</td><td>${s.queries ?? "–"}</td><td>${s.new_companies ?? "–"}</td>
@@ -176,7 +212,7 @@ async function loadRuns() {
       <td class="muted">${esc((r.errors || []).slice(0, 3).join(" | "))}</td>
       <td class="muted">${warnCell(s)}</td></tr>`;
   }).join("") || '<tr><td colspan="11" class="empty">No runs yet.</td></tr>';
-  $("#log").textContent = (await api("/api/log")).join("");
+  $("#log").textContent = ((await api("/api/log")) || []).join("");
 }
 
 // ---------- actions
@@ -192,6 +228,7 @@ async function addSites(profileNow) {
   const urls = $("#urls").value.split(/\s+/).filter(Boolean);
   if (!urls.length) return;
   const r = await api("/api/add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ urls }) });
+  if (!r) return;
   $("#addMsg").textContent = `${r.added} new site(s) queued`;
   $("#urls").value = "";
   if (profileNow) startRun("profile,export");

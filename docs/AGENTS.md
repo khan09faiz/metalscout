@@ -32,6 +32,8 @@ crawl ─► profile (regex, free) ─► Orchestrator (rules, no model)
 ## Free model providers
 The router (`agents/llm.py`) speaks the OpenAI-compatible chat API that all of these offer. It lists each provider's current models at run time and picks one by pattern, because free-tier model names change often. On a 429, quota error or bad JSON it falls through to the next provider.
 
+**Quota circuit breaker.** A 429 whose message names a daily quota, or 3 consecutive 429s (`agents.trip_after_429s`), switches that provider off for the rest of the run. When every provider is off, the agents stage stops immediately instead of waiting. Before this, Gemini's free daily quota made each run spend ~85 minutes waiting and would have used more than the 2,000 free GitHub Actions minutes a month. The stage also has a hard time limit, `agents.max_minutes` (20). Adding a second free provider key (Groq or Cerebras) multiplies the daily AI capacity, and the router uses them in order.
+
 | Provider | Key | Free tier (check their pages; limits change) | Default small / large pattern |
 |---|---|---|---|
 | Groq | `GROQ_API_KEY` | Free tier, no card; per-model RPM/RPD limits shown in the console | llama-3.1-8b / llama-3.3-70b, gpt-oss-120b |
@@ -50,6 +52,8 @@ agents:
   max_calls_per_run: 150     # hard budget across all agents
   min_confidence: 0.7        # Sorter verdict needed to override the regex classifier
   max_attempts: 3            # give up on a company/signal after this many failed agent runs (until re-profiled)
+  max_minutes: 20            # hard time limit for the agents stage
+  trip_after_429s: 3         # consecutive 429s that switch a provider off for the run
   write_for_tiers: [A, B]
   analyst_max_chars: 12000   # page text the Analyst reads; use ~4000 for CPU-only Ollama
   providers:                 # optional overrides

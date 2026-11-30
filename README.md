@@ -90,6 +90,7 @@ The cloud engine installs exact, hashed versions from `requirements-engine.lock`
 | [docs/DESIGN.md](docs/DESIGN.md) | Dashboard and spreadsheet design |
 | [docs/AGENTS.md](docs/AGENTS.md) | The agent crew, free model providers, grounding gate |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Free cloud setup: GitHub Actions + Neon + Vercel |
+| [docs/ENGINEERING.md](docs/ENGINEERING.md) | Scale limits, failure handling, security model, operating budgets |
 | [docs/SIGNALS.md](docs/SIGNALS.md) | Every observation the profiler records |
 | [docs/SOURCES.md](docs/SOURCES.md) | Where Indian metal buyers can be found, and what's automated vs manual |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Daily scheduling, logs, backups, troubleshooting |
