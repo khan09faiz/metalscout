@@ -9,7 +9,7 @@ dependencies = ["phonenumbers>=8.13", "tldextract>=5", "pyyaml>=6", "httpx>=0.25
 [project.optional-dependencies]
 engine = ["playwright>=1.45", "selectolax>=0.3.21", "ddgs>=9"]
 sheets = ["gspread>=6"]
-dev = ["pytest>=8", "setuptools>=68", "ruff>=0.6", "mypy>=1.10"]  # setuptools: the wheel-build packaging test
+dev = ["pytest>=8", "setuptools>=68", "ruff>=0.6", "mypy>=1.10", "wheel"]  # setuptools: the wheel-build packaging test
 
 [project.scripts]
 metalscout = "metalscout.__main__:main"

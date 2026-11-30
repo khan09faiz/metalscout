@@ -24,13 +24,13 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 # ---------- 1. shell injection / stage allowlist
 def test_workflows_never_interpolate_expressions_into_scripts():
     for wf in WORKFLOWS:
-        for job in yaml.safe_load(wf.read_text())["jobs"].values():
+        for job in yaml.safe_load(wf.read_text(encoding="utf-8"))["jobs"].values():
             for step in job["steps"]:
                 assert "${{" not in step.get("run", ""), f"{wf.name}: {step.get('name')} interpolates into bash"
 
 
 def test_workflow_rejects_malicious_stages():
-    steps = yaml.safe_load((ROOT / ".github/workflows/engine.yml").read_text())["jobs"]["run"]["steps"]
+    steps = yaml.safe_load((ROOT / ".github/workflows/engine.yml").read_text(encoding="utf-8"))["jobs"]["run"]["steps"]
     script = next(s["run"] for s in steps if s.get("name") == "Run")
     script = script.replace("python -m metalscout", "echo would-run")
     def run(stages):
@@ -141,7 +141,7 @@ def test_login_limiter_window_expires(monkeypatch):
 # ---------- 6. pinned actions
 def test_actions_pinned_to_full_sha():
     for wf in WORKFLOWS:
-        for line in wf.read_text().splitlines():
+        for line in wf.read_text(encoding="utf-8").splitlines():
             m = re.search(r"uses:\s*(\S+)", line)
             if m:
                 assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", m.group(1)), line

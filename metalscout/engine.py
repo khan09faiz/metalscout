@@ -58,7 +58,7 @@ class Lock:
     def __enter__(self):
         if self.p.exists():
             try:
-                info = json.loads(self.p.read_text())
+                info = json.loads(self.p.read_text(encoding="utf-8"))
             except ValueError:
                 info = {"t": 0}
             if time.time() - info.get("t", 0) < 6 * 3600:
@@ -76,7 +76,7 @@ def is_running(cfg: dict, db: DB | None = None) -> bool:
     p = path(cfg, "data", "engine.lock")
     if p.exists():
         try:
-            if time.time() - json.loads(p.read_text()).get("t", 0) < 6 * 3600:
+            if time.time() - json.loads(p.read_text(encoding="utf-8")).get("t", 0) < 6 * 3600:
                 return True
         except ValueError:
             pass

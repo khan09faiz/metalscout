@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _names(path):
     out = set()
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         line = line.split("#")[0].strip()
         if line and not line.startswith("-"):
             out.add(re.split(r"[\[<>=!~; ]", line)[0].lower().replace("_", "-"))
@@ -27,7 +27,7 @@ def _names(path):
 def test_lock_files_pin_every_requirement_with_hashes():
     for lock, reqs in (("requirements.lock", ["requirements.txt"]),
                        ("requirements-engine.lock", ["requirements.txt", "requirements-engine.txt"])):
-        text = (ROOT / lock).read_text()
+        text = (ROOT / lock).read_text(encoding="utf-8")
         pinned = {m.group(1).lower().replace("_", "-") for m in re.finditer(r"^([A-Za-z0-9_.\-]+)==", text, re.M)}
         wanted = set().union(*(_names(ROOT / r) for r in reqs))
         assert wanted <= pinned, f"{lock} is stale; missing {wanted - pinned}"
@@ -37,19 +37,19 @@ def test_lock_files_pin_every_requirement_with_hashes():
 
 
 def test_engine_installs_from_lock_with_hashes():
-    steps = yaml.safe_load((ROOT / ".github/workflows/engine.yml").read_text())["jobs"]["run"]["steps"]
+    steps = yaml.safe_load((ROOT / ".github/workflows/engine.yml").read_text(encoding="utf-8"))["jobs"]["run"]["steps"]
     install = next(s["run"] for s in steps if s.get("name") == "Install")
     assert "pip install --require-hashes -r requirements-engine.lock" in install
     assert "requirements.txt" not in install
 
 
 def test_ci_runs_ruff_and_mypy():
-    runs = [s.get("run", "") for s in yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())["jobs"]["test"]["steps"]]
+    runs = [s.get("run", "") for s in yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))["jobs"]["test"]["steps"]]
     assert "ruff check ." in runs and "mypy" in runs
 
 
 def test_dependabot_weekly_pip_and_actions():
-    cfg = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
+    cfg = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
     eco = {u["package-ecosystem"]: u["schedule"]["interval"] for u in cfg["updates"]}
     assert eco == {"pip": "weekly", "github-actions": "weekly"}
 
